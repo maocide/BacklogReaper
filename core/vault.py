@@ -160,21 +160,27 @@ def format_time_ago(ts):
 
 def fetch_review_summary(appid):
     """
-    Fetches review summary from Steam Store API to calculate a score percentage.
+    Fetches global review summary from Steam IUserReviewsService to calculate a score percentage.
     Returns: Integer 0-100 or -1 if unavailable.
     """
-    url = f"https://store.steampowered.com/appreviews/{appid}?json=1&num_per_page=0&purchase_type=all"
+    url = "https://api.steampowered.com/IUserReviewsService/GetAppReviews/v1/"
+    params = {
+        "appid": str(appid),
+        "num_per_page": 0,
+        "purchase_type": 2,  # all purchases (includes F2P & free DLC)
+        "languages[0]": "all",
+    }
+    if settings.STEAM_API_KEY:
+        params["key"] = settings.STEAM_API_KEY
     try:
-        # No sleep needed for Store API usually, but be mindful if loop is tight
-        response = requests.get(url, timeout=5)
+        response = requests.get(url, params=params, timeout=5)
         if response.status_code == 200:
             data = response.json()
-            summary = data.get('query_summary', {})
-            total_positive = summary.get('total_positive', 0)
-            total_negative = summary.get('total_negative', 0)
+            summary = data.get("response", {}).get("query_summary", {})
+            total_positive = summary.get("total_positive", 0)
+            total_negative = summary.get("total_negative", 0)
             total = total_positive + total_negative
             if total > 0:
-                # Calculate percentage
                 return int((total_positive / total) * 100)
     except Exception as e:
         print(f"Error fetching reviews for {appid}: {e}")

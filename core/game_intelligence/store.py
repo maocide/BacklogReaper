@@ -473,11 +473,34 @@ def get_game_deals(title, appid):
     return best_deal
 
 
+_REVIEW_FILTER_ENUM = {
+    "all": 0,
+    "summary": 0,
+    "recent": 1,
+    "updated": 2,
+    "helpful": 0,
+}
+
+_REVIEW_TYPE_ENUM = {
+    "all": 0,
+    "positive": 1,
+    "negative": 2,
+}
+
+_PURCHASE_TYPE_ENUM = {
+    "steam": 0,
+    "non_steam_purchase": 1,
+    "all": 2,
+}
+
+
 @safe_tool
 def get_reviews(appid, params=None):
     """
     Gets the reviews for a given appid from the Steam WebAPI.
-    Uses the modern IUserReviewsService endpoint since the old store endpoint was deprecated.
+    Uses the modern IUserReviewsService/GetAppReviews/v1/ endpoint and translates
+    legacy string filter/review_type/purchase_type/language parameters into the
+    protobuf int32 enums and repeated languages[0] format expected by Valve.
 
     Args:
         appid: The id of the app to get the reviews for.
@@ -492,10 +515,27 @@ def get_reviews(appid, params=None):
     url = 'https://api.steampowered.com/IUserReviewsService/GetAppReviews/v1/'
     clean_params = params.copy()
     clean_params['appid'] = str(appid)
+    if settings.STEAM_API_KEY and 'key' not in clean_params:
+        clean_params['key'] = settings.STEAM_API_KEY
     if 'cursor' not in clean_params:
         clean_params['cursor'] = '*'
-    if 'json' in clean_params:
-        clean_params.pop('json')
+    clean_params.pop('json', None)
+
+    # Translate legacy string params to IUserReviewsService protobuf int32 enums
+    if 'filter' in clean_params and isinstance(clean_params['filter'], str):
+        clean_params['filter'] = _REVIEW_FILTER_ENUM.get(clean_params['filter'].lower(), 0)
+    if 'review_type' in clean_params and isinstance(clean_params['review_type'], str):
+        clean_params['review_type'] = _REVIEW_TYPE_ENUM.get(clean_params['review_type'].lower(), 0)
+    if 'purchase_type' in clean_params and isinstance(clean_params['purchase_type'], str):
+        clean_params['purchase_type'] = _PURCHASE_TYPE_ENUM.get(clean_params['purchase_type'].lower(), 2)
+    elif 'purchase_type' not in clean_params:
+        clean_params['purchase_type'] = 2  # Default to all purchases (includes F2P & free DLC)
+
+    # Translate singular 'language' to repeated 'languages[0]' expected by IUserReviewsService
+    if 'language' in clean_params:
+        lang_val = clean_params.pop('language')
+        if lang_val and 'languages[0]' not in clean_params:
+            clean_params['languages[0]'] = str(lang_val)
 
     try:
         response = requests.get(url, params=clean_params, timeout=10)
@@ -514,20 +554,20 @@ def get_reviews(appid, params=None):
 @safe_tool
 def get_reviews_summary(appid):
     """
-    Gets the review summary for a given appid from the Steam store.
+    Gets the global review summary for a given appid via IUserReviewsService.
 
     Args:
         appid: The id of the app to get the review summary for.
 
     Returns:
-        A json object containing the review summary.
+        A dict containing the review summary (total_positive, total_negative, total_reviews, review_score_desc).
     """
-    reviews = []
-    cursor = '*'
     params = {
         'filter': 'all',
         'review_type': 'all',
-        'purchase_type': 'all'
+        'purchase_type': 'all',
+        'language': 'all',
+        'num_per_page': 0,
     }
 
     response = get_reviews(str(appid), params)
@@ -786,6 +826,19 @@ def get_global_game_info(game_name, appid=None):
         price_str = f"{final_formatted} (MSRP: {initial_formatted} | -{discount_percent}% OFF)"
     else:
         price_str = final_formatted
+
+    # Fallback to official Steam appdetails when SteamSpy lacks price or item is free
+    if price_str == "N/A":
+        if app_details.get("is_free"):
+            price_str = "Free"
+        else:
+            po = app_details.get("price_overview")
+            if isinstance(po, dict) and po.get("final_formatted"):
+                po_disc = po.get("discount_percent") or 0
+                if po_disc > 0 and po.get("initial_formatted"):
+                    price_str = f"{po['final_formatted']} (MSRP: {po['initial_formatted']} | -{po_disc}% OFF)"
+                else:
+                    price_str = po["final_formatted"]
 
     total_reviews = None
     approval = 0.0
