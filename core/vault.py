@@ -167,7 +167,7 @@ def fetch_review_summary(appid):
     params = {
         "appid": str(appid),
         "num_per_page": 0,
-        "purchase_type": 2,  # all purchases (includes F2P & free DLC)
+        "purchase_type": 1,  # all purchases (Steam + non-Steam / F2P / free DLC)
         "languages[0]": "all",
     }
     if settings.STEAM_API_KEY:

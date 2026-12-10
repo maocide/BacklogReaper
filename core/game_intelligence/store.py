@@ -489,8 +489,8 @@ _REVIEW_TYPE_ENUM = {
 
 _PURCHASE_TYPE_ENUM = {
     "steam": 0,
-    "non_steam_purchase": 1,
-    "all": 2,
+    "all": 1,
+    "non_steam_purchase": 2,
 }
 
 
@@ -527,9 +527,9 @@ def get_reviews(appid, params=None):
     if 'review_type' in clean_params and isinstance(clean_params['review_type'], str):
         clean_params['review_type'] = _REVIEW_TYPE_ENUM.get(clean_params['review_type'].lower(), 0)
     if 'purchase_type' in clean_params and isinstance(clean_params['purchase_type'], str):
-        clean_params['purchase_type'] = _PURCHASE_TYPE_ENUM.get(clean_params['purchase_type'].lower(), 2)
+        clean_params['purchase_type'] = _PURCHASE_TYPE_ENUM.get(clean_params['purchase_type'].lower(), 1)
     elif 'purchase_type' not in clean_params:
-        clean_params['purchase_type'] = 2  # Default to all purchases (includes F2P & free DLC)
+        clean_params['purchase_type'] = 1  # Default to all purchases (Steam + non-Steam / F2P / free DLC)
 
     # Translate singular 'language' to repeated 'languages[0]' expected by IUserReviewsService
     if 'language' in clean_params:
@@ -576,11 +576,48 @@ def get_reviews_summary(appid):
     return {}
 
 
+_NON_GAME_QUERY_TOKENS = {
+    "dlc", "soundtrack", "ost", "music", "artbook", "demo", "pack", "expansion", "pass", "bundle",
+}
+
+
+def _fetch_store_item_types(appids: List[int]) -> Dict[int, int]:
+    """
+    Batch-query Steam's IStoreBrowseService/GetItems/v1/ to retrieve the store item `type`
+    (0 = Game, 4 = DLC, 11 = Soundtrack/Music) for candidate AppIDs in a single HTTP request.
+    """
+    if not appids:
+        return {}
+    payload = {
+        "ids": [{"appid": aid} for aid in appids[:15]],
+        "context": {"language": "english", "country_code": "US"},
+        "data_request": {"include_basic_info": True},
+    }
+    try:
+        resp = requests.get(
+            "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/",
+            params={"input_json": json.dumps(payload)},
+            timeout=5,
+        )
+        if resp.status_code != 200:
+            print(f"Warning: GetItems type lookup returned HTTP {resp.status_code}")
+            return {}
+        items = resp.json().get("response", {}).get("store_items", [])
+        return {
+            int(it["appid"]): it["type"]
+            for it in items
+            if it.get("appid") is not None and it.get("type") is not None
+        }
+    except Exception as e:
+        print(f"Warning: GetItems type lookup failed: {e}")
+        return {}
+
+
 @safe_tool
 def get_steam_app_info(game_name: str):
     """
-    Fetches the app id for a given game name, using fuzzy logic to find the
-    best match among the search results.
+    Fetches the app id for a given game name, using fuzzy logic and Steam item type
+    disambiguation (preferring full games over DLC/soundtracks when no exact title match exists).
     """
     print(f"Hunting appid for '{game_name}'...")
 
@@ -597,36 +634,63 @@ def get_steam_app_info(game_name: str):
         return None
 
     candidates = results['apps']
-    best_match = None
-    highest_score = 0.0
-
     target_norm = text_utils.normalize_title(game_name, convert_roman=True)
 
     print(f" -> Analyzing {len(candidates)} candidates...")
 
+    # Pass 1: Normalized Exact Match always wins immediately (handles explicit DLC/OST lookups too)
     for app in candidates:
-        title = app['name']
-        title_norm = text_utils.normalize_title(title, convert_roman=True)
-
-        # Normalized Exact Match (handles ™/® and Roman numerals like Dark Souls 3 <-> III)
+        title_norm = text_utils.normalize_title(app['name'], convert_roman=True)
         if title_norm and title_norm == target_norm:
-            print(f" -> EXACT MATCH FOUND: {title} ({app['id']})")
+            print(f" -> EXACT MATCH FOUND: {app['name']} ({app['id']})")
             return app
 
-        score = text_utils.score_title_match(game_name, title)
-        print(f"    - Checking: '{title}' | Score: {score:.2f}")
+    # Pass 2: Batch-resolve store item types (0=Game, 4=DLC, 11=Soundtrack) for ambiguous multi-candidate queries
+    item_types: Dict[int, int] = {}
+    wants_non_game = bool(set(target_norm.split()) & _NON_GAME_QUERY_TOKENS)
+    if len(candidates) > 1 and not wants_non_game:
+        candidate_ids = [app['id'][0] for app in candidates if app.get('id') and isinstance(app['id'][0], int)]
+        item_types = _fetch_store_item_types(candidate_ids)
 
-        if score > highest_score:
-            highest_score = score
+    best_match = None
+    best_adjusted = -1.0
+    best_base_score = 0.0
+
+    for app in candidates:
+        title = app['name']
+        aid = app['id'][0] if app.get('id') else None
+        base_score = text_utils.score_title_match(game_name, title)
+        adjusted = base_score
+        itype = item_types.get(aid) if aid is not None else None
+
+        if itype is not None:
+            if itype == 0:
+                if base_score >= 0.4:
+                    adjusted += 0.25
+            elif itype == 4:
+                adjusted = max(0.0, adjusted - 0.10)
+            else:
+                adjusted = max(0.0, adjusted - 0.25)
+
+        type_tag = f" | type={itype}" if itype is not None else ""
+        print(f"    - Checking: '{title}' | Score: {base_score:.2f} -> {adjusted:.2f}{type_tag}")
+
+        if adjusted > best_adjusted:
+            best_adjusted = adjusted
+            best_base_score = base_score
             best_match = app
 
-    # Threshold Check: If the best match is trash, trust Steam's sorting (index 0)
-    # 0.6 is a decent cutoff for "vaguely similar"
-    if highest_score < 0.4:
-        print(f" -> Best match score ({highest_score:.2f}) is bad. Defaulting to Steam's top pick.")
+    # Threshold Check: If even the best title match is weak, prefer Steam's top full game (or index 0)
+    if best_base_score < 0.4:
+        print(f" -> Best match score ({best_base_score:.2f}) is bad. Defaulting to Steam's top full-game pick.")
+        if item_types:
+            for app in candidates:
+                aid = app['id'][0] if app.get('id') else None
+                if item_types.get(aid) == 0:
+                    return app
         return candidates[0]
 
-    print(f" -> Winner: {best_match['name']} ({best_match['id']}) with score {highest_score:.2f}\n")
+    print(f" -> Winner: {best_match['name']} ({best_match['id']}) with score {best_adjusted:.2f}\n")
     return best_match
 
 
