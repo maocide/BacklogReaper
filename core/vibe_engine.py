@@ -16,38 +16,39 @@ STEAM_POPULAR_TAGS_URL = "https://store.steampowered.com/tagdata/populartags/eng
 STEAM_TAGS_CACHE_TTL = 7 * 24 * 3600  # 7 days
 
 # Curated gaming jargon/alias table keyed by text_utils.normalize_tag_key(query).
-# Prevents literal word overlap (e.g. 'survivor-like' -> 'Survival Horror') while
-# mapping community shorthand cleanly to canonical Steam/Vault tags.
+# Maps community shorthand and spelling variants strictly to true synonym Steam/Vault tags.
+# Avoid broad parent/vibe tags (e.g. 'Retro', 'Old School', 'Strategy', 'Exploration', 'Anime')
+# so OR-expanded tag groups never pull in unrelated genres.
 TAG_ALIASES: Dict[str, List[str]] = {
-    "survivor like": ["Bullet Heaven", "Arena Shooter", "Action Roguelike", "Bullet Hell"],
-    "survivors like": ["Bullet Heaven", "Arena Shooter", "Action Roguelike", "Bullet Hell"],
-    "vampire survivors like": ["Bullet Heaven", "Arena Shooter", "Action Roguelike", "Bullet Hell"],
-    "bullet heaven": ["Bullet Heaven", "Bullet Hell", "Arena Shooter", "Action Roguelike"],
-    "deckbuilder": ["Deckbuilding", "Roguelike Deckbuilder", "Card Battler", "Card Game"],
-    "deck builder": ["Deckbuilding", "Roguelike Deckbuilder", "Card Battler", "Card Game"],
-    "boomer shooter": ["Boomer Shooter", "Retro", "Old School", "Arena Shooter"],
-    "soulslike": ["Souls-like", "Dark Fantasy", "Difficult", "Action RPG"],
-    "souls like": ["Souls-like", "Dark Fantasy", "Difficult", "Action RPG"],
+    "survivor like": ["Bullet Heaven", "Action Roguelike", "Bullet Hell"],
+    "survivors like": ["Bullet Heaven", "Action Roguelike", "Bullet Hell"],
+    "vampire survivors like": ["Bullet Heaven", "Action Roguelike", "Bullet Hell"],
+    "bullet heaven": ["Bullet Heaven", "Bullet Hell", "Action Roguelike"],
+    "deckbuilder": ["Deckbuilding", "Roguelike Deckbuilder", "Card Battler"],
+    "deck builder": ["Deckbuilding", "Roguelike Deckbuilder", "Card Battler"],
+    "boomer shooter": ["Boomer Shooter"],
+    "soulslike": ["Souls-like"],
+    "souls like": ["Souls-like"],
     "roguelike": ["Roguelike", "Action Roguelike", "Rogue-like", "Traditional Roguelike", "Roguelite"],
     "roguelite": ["Roguelite", "Rogue-lite", "Action Roguelike", "Roguelike"],
-    "metroidvania": ["Metroidvania", "Roguevania", "2D Platformer", "Exploration"],
-    "immersive sim": ["Immersive Sim", "First-Person", "Stealth", "Choices Matter"],
-    "colony sim": ["Colony Sim", "Base-Building", "Management", "Resource Management", "City Builder"],
-    "cozy": ["Cozy", "Relaxing", "Wholesome", "Cute", "Casual"],
-    "extraction shooter": ["Extraction Shooter", "Looter Shooter", "Tactical", "PvPvE"],
-    "crpg": ["CRPG", "Party-Based RPG", "Turn-Based Combat", "Isometric"],
-    "jrpg": ["JRPG", "Turn-Based", "Story Rich", "Anime"],
-    "shmup": ["Shoot 'Em Up", "Bullet Hell", "Arcade", "Top-Down Shooter"],
+    "metroidvania": ["Metroidvania", "Roguevania"],
+    "immersive sim": ["Immersive Sim"],
+    "colony sim": ["Colony Sim", "Base-Building", "City Builder"],
+    "cozy": ["Cozy", "Wholesome", "Relaxing"],
+    "extraction shooter": ["Extraction Shooter"],
+    "crpg": ["CRPG", "Party-Based RPG"],
+    "jrpg": ["JRPG"],
+    "shmup": ["Shoot 'Em Up", "Bullet Hell"],
     "character action": ["Character Action Game", "Spectacle fighter", "Hack and Slash"],
     "spectacle fighter": ["Spectacle fighter", "Character Action Game", "Hack and Slash"],
-    "point and click": ["Point & Click", "Adventure", "Puzzle"],
-    "walking sim": ["Walking Simulator", "Atmospheric", "Story Rich", "Exploration"],
-    "walking simulator": ["Walking Simulator", "Atmospheric", "Story Rich", "Exploration"],
+    "point and click": ["Point & Click"],
+    "walking sim": ["Walking Simulator"],
+    "walking simulator": ["Walking Simulator"],
     "time loop": ["Time Manipulation", "Time Attack", "Loop"],
-    "auto battler": ["Auto Battler", "Autobattler", "Strategy", "Tactical"],
-    "autobattler": ["Auto Battler", "Autobattler", "Strategy", "Tactical"],
-    "twin stick": ["Twin Stick Shooter", "Top-Down Shooter", "Arena Shooter"],
-    "hero shooter": ["Hero Shooter", "Class-Based", "Team-Based", "FPS"],
+    "auto battler": ["Auto Battler", "Autobattler"],
+    "autobattler": ["Auto Battler", "Autobattler"],
+    "twin stick": ["Twin Stick Shooter", "Top-Down Shooter"],
+    "hero shooter": ["Hero Shooter"],
 }
 
 
@@ -271,20 +272,20 @@ class VibeEngine:
                 for hit in collapsed_map.get(text_utils.collapse_tag_key(alias_target), []):
                     candidates.setdefault(hit, alias_score)
 
-            # 3. Cosine projection over finite tag vocabulary
-            # Tighter neighbor cutoff when exact tag already exists prevents broad parent drift
-            # (e.g. 'Boomer Shooter' -> generic 'Shooter' at 0.66).
-            sims = np.dot(vocab_vecs, q_vec)
-            semantic_cutoff = exact_neighbor_threshold if exact_hits else threshold
-            top_indices = np.argsort(sims)[::-1]
-            for idx in top_indices:
-                score = float(sims[idx])
-                if score < semantic_cutoff:
-                    break
-                tag_name = vocab_names[idx]
-                candidates.setdefault(tag_name, round(score, 3))
-                if len(candidates) >= max_per_tag + 2:
-                    break
+            # 3. Cosine projection fallback over finite tag vocabulary
+            # Only run semantic neighbor expansion when neither exact match nor curated alias matched,
+            # preventing canonical tags (e.g. 'Boomer Shooter', 'Metroidvania') from drifting into broad parents.
+            if not candidates:
+                sims = np.dot(vocab_vecs, q_vec)
+                top_indices = np.argsort(sims)[::-1]
+                for idx in top_indices:
+                    score = float(sims[idx])
+                    if score < threshold:
+                        break
+                    tag_name = vocab_names[idx]
+                    candidates.setdefault(tag_name, round(score, 3))
+                    if len(candidates) >= max_per_tag + 2:
+                        break
 
             ranked = sorted(candidates.items(), key=lambda x: (-x[1], x[0]))[:max_per_tag]
             projected[q_clean] = ranked

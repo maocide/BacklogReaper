@@ -768,7 +768,14 @@ def advanced_search(
     elif sort_by == 'name':
         results.sort(key=lambda x: x['name'])
     elif sort_by == 'recent':
-        results.sort(key=lambda x: x['rtime_last_played'], reverse=True)
+        results.sort(
+            key=lambda x: (
+                x.get('rtime_last_played') or 0,
+                int(x.get('last_updated') or 0) // 3600,
+                x.get('appid') or 0,
+            ),
+            reverse=True,
+        )
     elif sort_by == 'score_best':
         results.sort(key=lambda x: x['review_score'], reverse=True)
     elif sort_by == 'score_worst':
