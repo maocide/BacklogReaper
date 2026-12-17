@@ -20,10 +20,10 @@ STEAM_TAGS_CACHE_TTL = 7 * 24 * 3600  # 7 days
 # Avoid broad parent/vibe tags (e.g. 'Retro', 'Old School', 'Strategy', 'Exploration', 'Anime')
 # so OR-expanded tag groups never pull in unrelated genres.
 TAG_ALIASES: Dict[str, List[str]] = {
-    "survivor like": ["Bullet Heaven", "Action Roguelike", "Bullet Hell"],
-    "survivors like": ["Bullet Heaven", "Action Roguelike", "Bullet Hell"],
-    "vampire survivors like": ["Bullet Heaven", "Action Roguelike", "Bullet Hell"],
-    "bullet heaven": ["Bullet Heaven", "Bullet Hell", "Action Roguelike"],
+    "survivor like": ["Bullet Heaven"],
+    "survivors like": ["Bullet Heaven"],
+    "vampire survivors like": ["Bullet Heaven"],
+    "bullet heaven": ["Bullet Heaven"],
     "deckbuilder": ["Deckbuilding", "Roguelike Deckbuilder", "Card Battler"],
     "deck builder": ["Deckbuilding", "Roguelike Deckbuilder", "Card Battler"],
     "boomer shooter": ["Boomer Shooter"],
