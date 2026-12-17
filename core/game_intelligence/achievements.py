@@ -218,10 +218,15 @@ def get_achievement_stats(appid: int = -1, game_name: str = "", page: Optional[i
         api_name = ach["apiname"]
         details = ach_details.get(api_name, {"real_name": api_name, "desc": ""})
 
+        try:
+            rarity_val = round(float(global_map.get(api_name, 0.0) or 0.0), 1)
+        except (TypeError, ValueError):
+            rarity_val = 0.0
+
         entry = {
             "name": details["real_name"],
             "description": details["desc"],
-            "rarity": global_map.get(api_name, 0.0),
+            "rarity": rarity_val,
             "unlocked": ach.get("achieved", 0),
             "unlock_time": ach.get("unlocktime", 0)
         }

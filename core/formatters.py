@@ -558,18 +558,22 @@ def format_achievements(stats: Any, game_name: str = "") -> str:
         return "\n".join(lines)
 
     st = stats.get("stats", {})
+    unlocked = st.get("unlocked", 0)
+    total = st.get("total", 0)
+    pct = st.get("percentage", 0)
     lines = [
         f"### 🏆 Achievement Dashboard: {title}",
-        f"- **Progress:** {st.get('unlocked_count', 0)} / {st.get('total', 0)} (**{st.get('completion_percent', 0)}%**)",
+        f"- **Progress:** {unlocked} / {total} (**{pct}%**)",
     ]
 
-    latest = stats.get("latest_unlocks", [])
+    latest_single = stats.get("latest_unlocked")
+    latest = [latest_single] if isinstance(latest_single, dict) else []
     if latest:
-        lines.append("\n**Latest Unlocks:**")
+        lines.append("\n**Latest Unlock:**")
         rows = [[a.get("name", ""), a.get("date", ""), f"{a.get('rarity', 0)}%", a.get("description", "")] for a in latest]
         lines.append(_table(["Achievement", "Unlocked", "Global Rarity", "Description"], rows))
 
-    rec = stats.get("recommended_next", [])
+    rec = stats.get("easiest_locked", [])
     if rec:
         lines.append("\n**Easiest Missing Targets:**")
         rows = [[a.get("name", ""), f"{a.get('rarity', 0)}%", a.get("description", "")] for a in rec]
